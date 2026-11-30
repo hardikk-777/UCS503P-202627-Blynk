@@ -1,250 +1,121 @@
-import { useEffect, useRef, useState } from 'react';
-import { FaceLandmarker, FilesetResolver } from '@mediapipe/tasks-vision';
+import React, { useState } from 'react'
+import { AnimatePresence, LayoutGroup, motion } from 'framer-motion'
+import { AlertTriangle, BarChart3, CameraOff, Cpu, LayoutDashboard, RefreshCw, Settings as SettingsIcon, X, DatabaseZap } from 'lucide-react'
+import { useSession } from './context/MonitoringSessionContext.jsx'
+import { mapStrainToVisual } from './components/AmbientVisual.jsx'
+import { Logo } from './components/ui.jsx'
+import { useProfile } from './components/ProfileGate.jsx'
+import AmbientVisual from './components/AmbientVisual.jsx'
+import Dashboard from './components/Dashboard.jsx'
+import HistoryChart from './components/HistoryChart.jsx'
+import SettingsPanel from './components/SettingsPanel.jsx'
+import CalibrationPanel from './components/CalibrationPanel.jsx'
+import BreakOverlay from './components/BreakOverlay.jsx'
 
-const LEFT_EYE = [33, 160, 158, 133, 153, 144];
-const RIGHT_EYE = [362, 385, 387, 263, 373, 380];
-const EAR_THRESHOLD = 0.21;
+const TABS = [
+  { id: 'monitor', label: 'Monitor', icon: LayoutDashboard },
+  { id: 'history', label: 'History', icon: BarChart3 },
+  { id: 'settings', label: 'Settings', icon: SettingsIcon },
+]
 
-function distance(p1, p2) {
-  return Math.sqrt((p2.x - p1.x) ** 2 + (p2.y - p1.y) ** 2);
-}
-
-function calculateEAR(landmarks, eyeIndices) {
-  const [p1, p2, p3, p4, p5, p6] = eyeIndices.map(
-    (i) => landmarks[i]
-  );
-
-  const vertical1 = distance(p2, p6);
-  const vertical2 = distance(p3, p5);
-  const horizontal = distance(p1, p4);
-
-  return (vertical1 + vertical2) / (2 * horizontal);
-}
-
-function App() {
-  const videoRef = useRef(null);
-  const canvasRef = useRef(null);
-  const landmarkerRef = useRef(null);
-  const animationIdRef = useRef(null);
-
-  const [status, setStatus] = useState('Loading model...');
-  const [blinkCount, setBlinkCount] = useState(0);
-
-  const eyeClosedRef = useRef(false);
-
-  useEffect(() => {
-    let mounted = true;
-
-    async function setup() {
-      try {
-        const filesetResolver = await FilesetResolver.forVisionTasks(
-          'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm'
-        );
-
-        const landmarker = await FaceLandmarker.createFromOptions(
-          filesetResolver,
-          {
-            baseOptions: {
-              modelAssetPath:
-                'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task',
-              delegate: 'GPU',
-            },
-            runningMode: 'VIDEO',
-            numFaces: 1,
-          }
-        );
-
-        if (!mounted) {
-          landmarker.close();
-          return;
-        }
-
-        landmarkerRef.current = landmarker;
-
-        setStatus('Requesting camera...');
-
-        const stream = await navigator.mediaDevices.getUserMedia({
-          video: true,
-        });
-
-        if (!mounted) {
-          stream.getTracks().forEach((track) => track.stop());
-          return;
-        }
-
-        videoRef.current.srcObject = stream;
-
-        videoRef.current.addEventListener(
-          'loadeddata',
-          () => {
-            if (!mounted) return;
-
-            setStatus('Tracking');
-            predictLoop();
-          },
-          { once: true }
-        );
-      } catch (error) {
-        console.error(error);
-        setStatus('Error: Could not start camera/model');
-      }
-    }
-
-    function predictLoop() {
-      if (!mounted) return;
-
-      const video = videoRef.current;
-      const canvas = canvasRef.current;
-      const landmarker = landmarkerRef.current;
-
-      if (!video || !canvas || !landmarker) {
-        return;
-      }
-
-      if (video.readyState < 2) {
-        animationIdRef.current = requestAnimationFrame(predictLoop);
-        return;
-      }
-
-      const ctx = canvas.getContext('2d');
-
-      canvas.width = video.videoWidth;
-      canvas.height = video.videoHeight;
-
-      const results = landmarker.detectForVideo(
-        video,
-        performance.now()
-      );
-
-      // Draw camera image
-      ctx.drawImage(
-        video,
-        0,
-        0,
-        canvas.width,
-        canvas.height
-      );
-
-      if (
-        results.faceLandmarks &&
-        results.faceLandmarks.length > 0
-      ) {
-        const landmarks = results.faceLandmarks[0];
-
-        // Draw face landmarks
-        ctx.fillStyle = '#00ff88';
-
-        for (const point of landmarks) {
-          const x = point.x * canvas.width;
-          const y = point.y * canvas.height;
-
-          ctx.beginPath();
-          ctx.arc(x, y, 1.2, 0, 2 * Math.PI);
-          ctx.fill();
-        }
-
-        // Calculate Eye Aspect Ratio
-        const leftEAR = calculateEAR(
-          landmarks,
-          LEFT_EYE
-        );
-
-        const rightEAR = calculateEAR(
-          landmarks,
-          RIGHT_EYE
-        );
-
-        const avgEAR = (leftEAR + rightEAR) / 2;
-
-        // Blink detection
-        if (
-          avgEAR < EAR_THRESHOLD &&
-          !eyeClosedRef.current
-        ) {
-          eyeClosedRef.current = true;
-        } else if (
-          avgEAR >= EAR_THRESHOLD &&
-          eyeClosedRef.current
-        ) {
-          eyeClosedRef.current = false;
-
-          setBlinkCount((prev) => prev + 1);
-        }
-      }
-
-      animationIdRef.current =
-        requestAnimationFrame(predictLoop);
-    }
-
-    setup();
-
-    // Cleanup when component is unmounted
-    return () => {
-      mounted = false;
-
-      if (animationIdRef.current) {
-        cancelAnimationFrame(animationIdRef.current);
-      }
-
-      if (videoRef.current?.srcObject) {
-        videoRef.current.srcObject
-          .getTracks()
-          .forEach((track) => track.stop());
-
-        videoRef.current.srcObject = null;
-      }
-
-      if (landmarkerRef.current) {
-        landmarkerRef.current.close();
-        landmarkerRef.current = null;
-      }
-    };
-  }, []);
-
+function StatusChips() {
+  const { modelState, status } = useSession()
+  const model =
+    modelState.state === 'ready' ? { cls: 'ok', text: 'Model ready' } :
+    modelState.state === 'failed' ? { cls: 'bad', text: 'Model failed' } :
+    { cls: 'warn pulse', text: 'Loading model' }
+  const cam = status === 'running' ? { cls: 'ok', text: 'Camera on' } : { cls: '', text: 'Camera off' }
   return (
-    <div
-      style={{
-        minHeight: '100vh',
-        background: '#111',
-        color: 'white',
-        display: 'flex',
-        flexDirection: 'column',
-        alignItems: 'center',
-        justifyContent: 'center',
-        padding: '20px',
-        boxSizing: 'border-box',
-      }}
-    >
-      <h1>Blink Detector</h1>
-
-      <p>
-        Status: <strong>{status}</strong>
-      </p>
-
-      <h2>
-        Blink Count: {blinkCount}
-      </h2>
-
-      <video
-        ref={videoRef}
-        autoPlay
-        playsInline
-        muted
-        style={{
-          display: 'none',
-        }}
-      />
-
-      <canvas
-        ref={canvasRef}
-        style={{
-          width: '640px',
-          maxWidth: '100%',
-          borderRadius: '10px',
-        }}
-      />
+    <div className="status-chips">
+      <span className="chip hide-sm"><span className={`dot ${model.cls}`} />{model.text}</span>
+      <span className="chip"><span className={`dot ${cam.cls}`} />{cam.text}</span>
     </div>
-  );
+  )
 }
 
-export default App;
+function Notices() {
+  const { modelState, retryModel, cameraError, dismissCameraError, startSession, storageAvailable, storageWarning } = useSession()
+  return (
+    <>
+      <AnimatePresence>
+        {modelState.state === 'failed' && (
+          <motion.div key="model" className="banner bad" role="alert" initial={{ opacity: 0, y: -10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -10 }}>
+            <Cpu size={20} color="#fb7185" />
+            <div className="grow"><strong>Tracking model could not be loaded</strong><span className="sm muted">Blynk needs to download the MediaPipe face model once. Check your connection, then try again. History and Settings still work.</span></div>
+            <button className="btn btn-sm" onClick={retryModel}><RefreshCw size={14} /> Retry</button>
+          </motion.div>
+        )}
+        {cameraError && (
+          <motion.div key="cam" className="banner bad" role="alert" initial={{ opacity: 0, y: -10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -10 }}>
+            <CameraOff size={20} color="#fb7185" />
+            <div className="grow"><strong>Camera problem</strong><span className="sm muted">{cameraError.message}</span></div>
+            {cameraError.code !== 'unsupported' && <button className="btn btn-sm" onClick={() => { dismissCameraError(); startSession() }}><RefreshCw size={14} /> Retry</button>}
+            <button className="btn btn-sm icon-btn btn-ghost" onClick={dismissCameraError} aria-label="Dismiss"><X size={16} /></button>
+          </motion.div>
+        )}
+        {(!storageAvailable || storageWarning) && (
+          <motion.div key="store" className="banner warn" role="status" initial={{ opacity: 0, y: -10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -10 }}>
+            <DatabaseZap size={20} color="#fbbf24" />
+            <div className="grow"><strong>{storageAvailable ? 'History could not be saved' : 'Local storage is unavailable'}</strong><span className="sm muted">{storageAvailable ? 'Monitoring continues, but some data may be missing from History.' : 'Blynk will use default settings, and history will not persist after you close the tab.'}</span></div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </>
+  )
+}
+
+export default function App() {
+  const [tab, setTab] = useState('monitor')
+  const { status, metrics } = useSession()
+  const { profile, switchProfile } = useProfile()
+  const running = status === 'running'
+  const aura = '#' + mapStrainToVisual('', running ? metrics.strain.score : 0).color.getHexString()
+  const changeTab = (id) => {
+    setTab(id)
+    window.scrollTo({ top: 0 })
+  }
+  return (
+    <>
+      <div className="backdrop" aria-hidden="true" style={{ '--aura': aura }} />
+      <AmbientVisual />
+      <div className="app">
+        <header className="topbar">
+          <div className="container topbar-inner">
+            <div className="logo"><Logo /><span>blynk</span></div>
+            <LayoutGroup>
+              <nav className="tabs" role="tablist" aria-label="Sections">
+                {TABS.map(({ id, label, icon: Icon }) => (
+                  <button key={id} role="tab" aria-label={label} aria-selected={tab === id} className="tab" onClick={() => changeTab(id)}>
+                    {tab === id && <motion.div layoutId="tab-pill" className="pill" transition={{ type: 'spring', stiffness: 400, damping: 32 }} />}
+                    <Icon size={16} /><span>{label}</span>
+                  </button>
+                ))}
+              </nav>
+            </LayoutGroup>
+            <StatusChips />
+            <button className="profile-chip" onClick={switchProfile} disabled={status !== 'idle'} aria-label={`Signed in as ${profile.name}. Switch profile`}
+              title={status !== 'idle' ? 'End your session to switch profile' : 'Switch profile'}>
+              <span className="avatar sm" style={{ background: profile.color }}>{profile.name[0].toUpperCase()}</span>
+              <span className="profile-chip-name">{profile.name}</span>
+            </button>
+          </div>
+        </header>
+        <main>
+          <div className="container">
+            <Notices />
+            <AnimatePresence mode="wait">
+              <motion.div key={tab} initial={{ opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8 }} transition={{ duration: 0.25 }}>
+                {tab === 'monitor' && <Dashboard />}
+                {tab === 'history' && <HistoryChart />}
+                {tab === 'settings' && <SettingsPanel />}
+              </motion.div>
+            </AnimatePresence>
+          </div>
+        </main>
+        <footer className="footer container">Blynk · Everything runs in your browser. No video is stored or sent.</footer>
+      </div>
+      <CalibrationPanel />
+      <BreakOverlay />
+    </>
+  )
+}

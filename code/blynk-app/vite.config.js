@@ -1,7 +1,9 @@
-import react from '@vitejs/plugin-react'
 import { defineConfig } from 'vite'
+import react from '@vitejs/plugin-react'
 
-// https://vite.dev/config/
+// base './' keeps the build working on any static host (GitHub Pages, Netlify, Vercel)
 export default defineConfig({
   plugins: [react()],
+  base: './',
+  build: { chunkSizeWarningLimit: 1500 },
 })
