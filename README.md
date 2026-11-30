@@ -28,4 +28,4 @@ Open `http://localhost:5173` and allow camera access.
 
 ## Current status
 
-Core detection pipeline (webcam capture, real-time facial landmark tracking, blink detection via eye aspect ratio) is working. Screen-distance calibration, the live dashboard, break-enforcement, and local history are in active development. Full details are on the [project site](https://hardikk-777.github.io/UCS503P-202627-Blynk/).
+The whole product is deployed at https://blynk-eyecare.netlify.app and is working in its full potential.
